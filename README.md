@@ -9,8 +9,13 @@ BL602/BL616/BL616CL/BL618DG is unchanged.
 
 > **Status:** the BL606P target and the write plan are verified two ways (see
 > [Verification](#verification)) — protocol parity against the `bflb_iot_tool`
-> 1.10.0 source, and an end-to-end test against a mock BootROM. A run against
-> real hardware has not happened yet; the first hardware run is the real test.
+> 1.10.0 source, and an end-to-end test against a mock BootROM. **The hardware
+> path is now proven:** on 2026-12-04 a retail PineVoice V0.4.2 (no rework) was
+> flashed to 0.9.2 okay-nabu with the desktop `bflb_iot_tool` — the BootROM's USB
+> listener armed on a normal cable insertion, the handshake succeeded, all five
+> segments burned and SHA-256 verified, and the app booted 0.9.2 and rejoined
+> Wi-Fi and Home Assistant. The Chrome page's first run against real hardware is
+> still pending — the mechanism it relies on is now known to work.
 
 ## Flash in Chrome
 
@@ -27,13 +32,18 @@ BL602/BL616/BL616CL/BL618DG is unchanged.
 
 2. Open `http://localhost:8000` in **desktop Chrome or Edge**.
 
-3. **Put the device in the ROM bootloader**: power the PineVoice off, hold the
-   **center ring**, keep holding, power it back on with the USB-C data cable
-   connected to the PC. Leave the cable attached. (The page also tries the
-   DTR/RTS auto-reset first — if the handshake fails, do the manual
-   power-cycle above and click connect again.)
+3. **Get the device into its ROM bootloader.** The retail board has no working
+   button for this: the centre ring is disconnected from the BOOT net
+   (`R47` unpopulated), and the BootROM arms on a power-up *race* — roughly **1
+   in 3** cable insertions. Disconnect and reconnect the **USB-C data cable at
+   the board end** and watch the port list: when the race lands in download
+   mode, a **different** serial device appears (`CherryUSB_CDC_DEMO`, VID/PID
+   `ffff:ffff`) instead of the app console (`PineVoice Console`). That window is
+   only about 10 seconds — pick it in the chooser as fast as you can. If the
+   window closes (the device turns into `PineVoice Console`), replug and try
+   again. Expect a few attempts.
 
-4. Click **Connect serial port** and pick the PineVoice serial port (a CDC/ACM device).
+4. Click **Connect serial port** and pick the `CherryUSB_CDC_DEMO` device (a CDC/ACM port, usually `/dev/ttyACM0`).
 
 5. In **Firmware**, pick the image in **PineVoice preset image**:
    - `0.9.2-okay-nabu` — the new firmware (okay nabu wake word),
@@ -131,16 +141,18 @@ Protocol parity was additionally checked line-by-line against the
 `FLASH_WRITE_CHECK`, XIP SHA `0x60/0x3e/0x61`, and the exact
 file/address write list.
 
-**Not yet verified:** a run against real hardware. First hardware run should be
-watched end to end (page log + serial capture).
+**Hardware status:** the flash *mechanism* is proven on a retail board
+(2026-12-04, desktop tool, full 5-segment verified burn — see the hardware
+note). The Chrome page's real-hardware run is the remaining validation: watch
+it end to end (page log + serial capture) before pointing anyone else at it.
 
-## Hardware note: the shipping board cannot enter the BootROM
+## Hardware note: how the retail board enters the BootROM
 
-The BL606P only enters download mode when `GPIO39` (BOOT) is high at reset
+The BL606P enters download mode when `GPIO39` (BOOT) is high at reset
 (datasheet table 2.3). On the shipping PineVoice main board (V0.4.2) that net is
 `BOOT/D3` — shared with the QSPI flash data line — and carries only:
 
-- `R5 = 33K` to GND (fitted) — a hard default to "boot from flash"
+- `R5 = 33K` to GND (fitted) — a default to "boot from flash"
 - `R48 = 4.7K` in series to test point `TP6`
 - test point `TP1` directly on the net
 
@@ -148,43 +160,52 @@ There is no pull-up and no switch on it. The one switch that could drive it,
 `SW5` (centre/user button), reaches VIO4 through `R2 = 1K` and only joins the BOOT
 net when **R47** is populated; the board ships with `R45 = 0R` (GPIO24) and
 `R47 = NM`, exactly as the schematic's own truth box states: `R45:0R + R47:NM ->
-GPIO`. Nothing on a retail board can therefore raise GPIO39. Pine64's "hold the centre ring at power-on"
-procedure therefore assumes the development stuffing option, not the board that
-ships. With `GPIO39` low at every boot the BootROM never runs, the firmware's USB
-endpoint is the only thing on the bus, and it does not answer the loader
-handshake - no host-side tool can flash such a unit.
+GPIO`. **Holding the centre ring at power-on therefore does nothing on a retail
+board** — Pine64's procedure assumes the development stuffing option.
 
-The boot2 ISP path is closed too: `boot2_isp_mode = 1` (`--isp`, the protocol the
-`CherryUSB_CDC_DEMO` endpoint is built for) was run twice at 2 Mbaud against a
-ring-held unit, and both attempts sat silent for 29.5-29.9 s before the endpoint
-left the USB bus (`Errno 83` / `Errno 6`, `ErrorCode 0003`) with zero bytes ever
-received. Treat a 30 s silence on that endpoint as the bootloader abandoning the
-session, not as a baud or timing problem.
+But the BootROM is *not* unreachable: because `BOOT/D3` is the flash's own
+IO3/HOLD# line, the level the chip samples at reset is a **race** against the
+flash die's power-up state. On roughly **1 in 3** real cable insertions the
+BootROM arms its USB listener and enumerates as `CherryUSB_CDC_DEMO`
+(VID/PID `ffff:ffff`, serial `2022123456`) for about 10 seconds before handing
+off to the app console (`PineVoice Console`, serial `b40ecf2a890d`). The race
+only gets that chance on a true insertion edge (VBUS rising before the data
+lines make): a hub-level VBUS toggle with the cable seated boots straight to the
+app, every time, and `boot2_isp_mode = 1` (`--isp`) never answers on this
+endpoint. Replug at the board end until the listener appears.
 
-To make it flashable, populate `R47` with a 0R link (or a wire) and keep `R45`:
-the centre/user button then pulls BOOT high as well, so holding it at power-on
-enters the BootROM. Restore the stock `chips/bl606p/eflash_loader/eflash_loader_cfg.ini`
-(`do_reset = true`, `cutoff_time = 50`) and flash at 2 Mbaud once it does.
+**Proven 2026-12-04:** with the listener armed and `bflb_iot_tool` v1.9.0
+(`--interface=uart --baudrate=2000000`), the handshake succeeded on the first
+caught window and all five segments burned in 29 s, each SHA-256-verified
+(`Sha caled by host` == `Sha caled by dev`), ending `[All Success]`. The chip
+reset into 0.9.2, rejoined Wi-Fi (credentials in `kv` untouched) and
+reconnected to Home Assistant. No rework, no soldering, no R47 link.
+
+Two practical flash-tool notes from that run: the tool resolves its support
+trees relative to the binary, so `utils/` (including
+`utils/flash/bl808/W25Q128FW_ef6018.conf` for this unit's Winbond flash) must
+sit next to `bflb_iot_tool`, and the tool prints `[All Success]` — not
+`[All Successful]` — on success.
 
 ## Troubleshooting
 
 - **Device reboots and vanishes right after you pick it in the port chooser** — the
-  BL606P ROM bootloader only listens for its sync burst for a few seconds after
-  reset (the SDK says "the bootloader timeout is short, so act quickly"). A human
-  running the chooser and then clicking Flash is slower than that window, so the
-  chip falls through, boots its app, and the CDC port disappears. The page now
-  latches the BootROM itself: grant the port once with **Connect serial port**,
-  then power the PineVoice on with the center ring held. Chrome fires a `connect`
-  event the moment the port reappears, the page opens it, sends the 0x55 sync
-  immediately and (with **Flash as soon as BootROM answers** on) starts flashing
-  with no clicks. Keep the ring held until the log says the handshake succeeded.
+  BL606P ROM bootloader only listens for its sync burst for about ten seconds
+  after the listener arms. A human running the chooser and then clicking Flash is
+  slower than that window, so the chip falls through, boots its app, and the CDC
+  port changes into `PineVoice Console`. The page now latches the BootROM itself:
+  grant the port once with **Connect serial port**, then replug the USB-C cable
+  at the board end; Chrome fires a `connect` event the moment the port
+  reappears, the page opens it, sends the 0x55 sync immediately and (with
+  **Flash as soon as BootROM answers** on) starts flashing with no extra clicks.
+  Remember the relink needs the boot race to land in download mode — replug
+  until it does.
 - **The port dies within a second of opening (log: "The device has been lost")** —
   the chip reset the moment the host opened the port. Drop **Open baud rate** to
-  115200 and retry; if it still dies at 115200 and 921600, the reset is coming from
-  the DTR line the host asserts on open, which the page cannot suppress, and the
-  only USB path left is to keep the center ring held so the reset lands back in the
-  bootloader. The log prints how many milliseconds after the open the port died,
-  which separates "reset on open" from "bootloader window expired".
+  115200 and retry; if it still dies at 115200 and 921600, re-enter the
+  bootloader and retry — the window has to be a fresh one. The log prints how
+  many milliseconds after the open the port died, which separates "reset on
+  open" from "bootloader window expired".
 - **Port missing after a power-cycle** — the CDC device re-enumerates. A granted
   port is reopened automatically; otherwise click connect and re-pick it.
 - **SHA-256 mismatch on fetch** — the served files do not match

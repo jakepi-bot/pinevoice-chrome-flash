@@ -314,7 +314,7 @@
         setStatus("connected", "BootROM latched · ready to flash");
       } catch (error) {
         log(error.message, "warn");
-        log("BootROM did not answer. Power the PineVoice on with the center ring held; this page reconnects and latches it automatically.", "warn");
+        log("BootROM did not answer. Replug the USB-C cable at the board end and try again — the bootloader only arms on some power-ups (about 1 in 3).", "warn");
       }
       updateControls();
       if (bootromLatched && elements.autoFlash?.checked && (pvImage || image)) {
