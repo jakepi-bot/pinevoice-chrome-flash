@@ -247,9 +247,9 @@
             <summary>Enter BootROM manually</summary>
             <ol>
               <li>Click “Connect serial port” and pick the device once, so the page is allowed to reopen it.</li>
-              <li>PineVoice: power off → hold the center touch ring → power on (keep the USB-C cable connected).</li>
-              <li>The BootROM window is only a few seconds: the page reconnects and latches it the moment the port appears. Keep the ring held until “BootROM latched” shows in the log.</li>
-              <li>If it still misses, click “Connect serial port” again and power-cycle with the ring held.</li>
+              <li>PineVoice: replug the USB-C cable at the board end. The bootloader arms on a power-up race — roughly 1 in 3 insertions — and shows up as a <strong>different</strong> serial device (<code>CherryUSB_CDC_DEMO</code>) for about 10 seconds.</li>
+              <li>The BootROM window is only a few seconds: the page reconnects and latches it the moment the port appears. If the device turns into <code>PineVoice Console</code> instead, replug and try again.</li>
+              <li>If it still misses, keep replugging — a different USB port or cable can change the race odds.</li>
             </ol>
           </details>
         </div>
